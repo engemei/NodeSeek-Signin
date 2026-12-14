@@ -83,7 +83,9 @@ jobs:
             exit 1
           fi
 
-          # 只打印长度，避免把 Cookie 明文写进日志
+          # 这里对 Cookie 做了换行规范化，值已与 secret 不再逐字节相同，
+          # GitHub 的自动脱敏会失效，因此必须显式 add-mask 后再写入环境变量。
+          echo "::add-mask::$cookie"
           echo "✅ NS_COOKIE ready: ${#cookie} chars"
           printf 'NS_COOKIE=%s\n' "$cookie" >> "$GITHUB_ENV"
 
