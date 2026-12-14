@@ -11,73 +11,97 @@ on:
 permissions:
   contents: read
   actions: write  # 添加写入Actions变量的权限
+
 env:
   COOKIE_FILE_PATH: /tmp/ns_cookie.txt
-  
+
 jobs:
   run-nodeseek-sign:
     runs-on: ubuntu-latest
 
     steps:
       - name: 检出代码仓库
-        uses: actions/checkout@v3
-      
+        uses: actions/checkout@v5
+
       - name: 配置Python环境
-        uses: actions/setup-python@v2
+        uses: actions/setup-python@v7
         with:
-          python-version: '3.11.8'
+          # 只指定 minor 版本：由 action 自行挑选新 runner 镜像上存在对应构建的补丁版。
+          # 写死 3.11.8 会在 ubuntu-26.04（现在的 ubuntu-latest）上失败：
+          # Version 3.11.8 with arch x64 not found
+          python-version: '3.11'
+          cache: 'pip'
 
       - name: 安装依赖包
         run: |
-          pip install curl_cffi requests
-          
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
       - name: 📥 Download Cookie File
         id: download
+        env:
+          COOKIE_URL: ${{ secrets.COOKIE_URL }}
         run: |
-          COOKIE_URL="${{ secrets.COOKIE_URL }}"
-          
           if [ -z "$COOKIE_URL" ]; then
-            echo "❌ ERROR: secrets.COOKIE_URL is not set!"
-            exit 1
+            echo "⚠️ secrets.COOKIE_URL 未设置，回退到 secrets.NS_COOKIE"
+            echo "downloaded=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
-          
+
           echo "📥 Downloading from: ${COOKIE_URL:0:30}..."
-          
-          curl -fsSL \
+
+          if curl -fsSL \
             --max-time 30 \
             --retry 3 \
             --retry-delay 2 \
-            -o "${{ env.COOKIE_FILE_PATH }}" \
-            "$COOKIE_URL"
-          
-          if [ ! -s "${{ env.COOKIE_FILE_PATH }}" ]; then
-            echo "❌ ERROR: Cookie file is empty or download failed!"
-            exit 1
+            -o "$COOKIE_FILE_PATH" \
+            "$COOKIE_URL"; then
+            FILE_SIZE=$(wc -c < "$COOKIE_FILE_PATH")
+            echo "✅ Downloaded: $FILE_SIZE bytes"
+            echo "downloaded=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "⚠️ Cookie 文件下载失败，回退到 secrets.NS_COOKIE"
+            echo "downloaded=false" >> "$GITHUB_OUTPUT"
           fi
-          
-          FILE_SIZE=$(wc -c < "${{ env.COOKIE_FILE_PATH }}")
-          echo "✅ Downloaded: $FILE_SIZE bytes"
-          echo "file_size=$FILE_SIZE" >> $GITHUB_OUTPUT
 
       - name: 🔐 Inject NS_COOKIE (Single Line)
+        env:
+          NS_COOKIE_SECRET: ${{ secrets.NS_COOKIE }}
         run: |
-          printf 'NS_COOKIE=%s\n' "$(cat /tmp/ns_cookie.txt | tr -d '\n')" >> "$GITHUB_ENV"
-                    
+          # 优先用下载到的 Cookie 文件，失败则回退到 NS_COOKIE secret
+          if [ -s "$COOKIE_FILE_PATH" ]; then
+            raw=$(tr -d '\r' < "$COOKIE_FILE_PATH")
+          else
+            raw=$(printf '%s' "$NS_COOKIE_SECRET" | tr -d '\r')
+          fi
+
+          # 多账号之间可能用换行分隔，统一转成脚本期望的 '&' 分隔
+          cookie=$(printf '%s\n' "$raw" | sed '/^[[:space:]]*$/d' | paste -sd '&' -)
+
+          if [ -z "$cookie" ]; then
+            echo "::error::COOKIE_URL 下载失败且 secrets.NS_COOKIE 为空，无法签到。"
+            exit 1
+          fi
+
+          # 只打印长度，避免把 Cookie 明文写进日志
+          echo "✅ NS_COOKIE ready: ${#cookie} chars"
+          printf 'NS_COOKIE=%s\n' "$cookie" >> "$GITHUB_ENV"
+
       - name: 运行签到脚本
         env:
           # 基本账号
           USER: ${{ secrets.USER }}
           PASS: ${{ secrets.PASS }}
-          
+
           # 验证码配置
           SOLVER_TYPE: ${{ secrets.SOLVER_TYPE }}
           API_BASE_URL: ${{ secrets.API_BASE_URL }}
           CLIENTT_KEY: ${{ secrets.CLIENTT_KEY }}
-          
+
           # GitHub API配置
           GH_PAT: ${{ secrets.GH_PAT }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-          
+
           # 通知推送配置
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           TG_USER_ID: ${{ secrets.TG_USER_ID }}
