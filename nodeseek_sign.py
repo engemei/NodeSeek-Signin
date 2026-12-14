@@ -72,10 +72,11 @@ def save_cookie_to_github_var(var_name: str, cookie: str):
             print(f"GitHub: {var_name} 创建成功")
             return True
         else:
-            print(f"GitHub创建失败: {response.status_code}, {response.text}")
+            # 不打印 response.text：请求体含 Cookie，错误响应可能把它回显出来
+            print(f"GitHub创建失败: {response.status_code}")
             return False
     else:
-        print(f"GitHub设置失败: {response.status_code}, {response.text}")
+        print(f"GitHub设置失败: {response.status_code}")
         return False
 
 # ---------------- 青龙面板变量删除函数 ----------------
@@ -416,6 +417,8 @@ if __name__ == "__main__":
     
     # 读取现有Cookie
     all_cookies = ""
+    # GitHub Actions 环境下 Cookie 通过文件传递（避免进入 env 变量被日志打印）
+    cookie_file_env = os.getenv("NS_COOKIE_FILE")
     if detect_environment() == "docker":
         print(f"Docker环境，尝试从 {COOKIE_FILE_PATH} 读取Cookie...")
         if os.path.exists(COOKIE_FILE_PATH):
@@ -427,6 +430,10 @@ if __name__ == "__main__":
                 print(f"从文件读取Cookie失败: {e}")
         else:
             print("Cookie文件不存在，将使用空Cookie。")
+    elif cookie_file_env and os.path.exists(cookie_file_env):
+        print(f"从文件加载Cookie: {cookie_file_env}")
+        with open(cookie_file_env, "r") as f:
+            all_cookies = f.read().strip()
     else:
         all_cookies = os.getenv("NS_COOKIE", "")
         
